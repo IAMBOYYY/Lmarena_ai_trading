@@ -1,4 +1,16 @@
-import type { Candle, OrderBook, OrderBookLevel, Quote, SymbolInfo, Timeframe } from "./types";
+import type {
+  Candle,
+  FootprintLevel,
+  NewsArticle,
+  NewsResponse,
+  OrderBook,
+  OrderBookLevel,
+  OrderFlowData,
+  Quote,
+  SymbolInfo,
+  Timeframe,
+  WhalePrint,
+} from "./types";
 import { TIMEFRAME_MAP } from "./symbols";
 
 function hashString(input: string): number {
@@ -173,5 +185,122 @@ export function generateDemoOrderBook(info: SymbolInfo, midPrice?: number): Orde
     source: "Simulated Demo",
     isLive: false,
     updatedAt: Date.now(),
+  };
+}
+
+export function generateDemoOrderFlow(info: SymbolInfo, midPrice?: number): OrderFlowData {
+  const quote = generateDemoQuote(info);
+  const mid = midPrice ?? quote.price;
+  const rng = createRng(hashString(`flow:${info.symbol}:${Math.floor(Date.now() / 6000)}`));
+
+  const bullBias = quote.changePercent >= 0 ? 0.56 : 0.44;
+  const buyVolumeRatio = Math.max(0.28, Math.min(0.74, bullBias + (rng() - 0.5) * 0.14));
+  const totalVol = info.assetClass === "crypto" ? 1850 + rng() * 1400 : 145000 + rng() * 90000;
+  const buyVolume = totalVol * buyVolumeRatio;
+  const sellVolume = totalVol - buyVolume;
+  const netDelta = buyVolume - sellVolume;
+  const imbalance = Math.max(-0.85, Math.min(0.85, (buyVolumeRatio - 0.5) * 2.4 + (rng() - 0.5) * 0.25));
+
+  const cvdSeries: number[] = [];
+  let running = 0;
+  for (let i = 0; i < 32; i++) {
+    const step = ((rng() - 0.48) + (buyVolumeRatio - 0.5) * 0.9) * (totalVol * 0.06);
+    running += step;
+    cvdSeries.push(roundTo(running, 2));
+  }
+  const cvdSlope = cvdSeries.length >= 2
+    ? Math.max(-1, Math.min(1, (cvdSeries.at(-1)! - cvdSeries[0]) / Math.max(1, totalVol * 0.4)))
+    : 0;
+
+  const stepPx = Math.max(1 / 10 ** info.decimals, mid * 0.0014);
+  const footprint: FootprintLevel[] = [];
+  for (let i = 4; i >= -4; i--) {
+    const price = roundTo(mid + i * stepPx, info.decimals);
+    const bVol = roundTo((40 + rng() * 180) * (i <= 0 ? 1.25 : 0.8) * (buyVolumeRatio + 0.3), 2);
+    const sVol = roundTo((40 + rng() * 180) * (i >= 0 ? 1.25 : 0.8) * (1.3 - buyVolumeRatio), 2);
+    footprint.push({ price, buyVol: bVol, sellVol: sVol, delta: roundTo(bVol - sVol, 2) });
+  }
+
+  const whalePrints: WhalePrint[] = [];
+  const now = Date.now();
+  for (let i = 0; i < 10; i++) {
+    const side: "buy" | "sell" = rng() < buyVolumeRatio ? "buy" : "sell";
+    const px = roundTo(mid * (1 + (rng() - 0.5) * 0.002), info.decimals);
+    const size = roundTo((0.8 + rng() * 6.5) * (info.basePrice > 1000 ? 1 : 45), 3);
+    whalePrints.push({
+      id: `wp_${i}`,
+      time: now - i * (3500 + Math.floor(rng() * 8000)),
+      price: px,
+      size,
+      usdValue: roundTo(px * size, 0),
+      side,
+    });
+  }
+
+  return {
+    symbol: info.symbol,
+    buyVolume: roundTo(buyVolume, 2),
+    sellVolume: roundTo(sellVolume, 2),
+    buyVolumeRatio: roundTo(buyVolumeRatio, 4),
+    netDelta: roundTo(netDelta, 2),
+    imbalance: roundTo(imbalance, 3),
+    cvdSlope: roundTo(cvdSlope, 3),
+    cvdSeries,
+    footprint,
+    whalePrints,
+    source: "Simulated Demo",
+    isLive: false,
+    updatedAt: now,
+  };
+}
+
+export function generateDemoNews(info: SymbolInfo): NewsResponse {
+  const now = Date.now();
+  const baseName = info.name;
+  const templates: { title: string; source: string; sentiment: NewsArticle["sentiment"]; score: number }[] = [
+    {
+      title: `${baseName} (${info.display}) sees steady institutional liquidity inflow ahead of macro data`,
+      source: "Simulated Wire",
+      sentiment: "bullish",
+      score: 0.45,
+    },
+    {
+      title: `Order flow desk notes balanced positioning on ${info.display} near key intraday level`,
+      source: "Simulated Wire",
+      sentiment: "neutral",
+      score: 0.02,
+    },
+    {
+      title: `Volatility compresses across ${info.assetClass} leaders as traders await breakout catalyst`,
+      source: "Simulated Wire",
+      sentiment: "neutral",
+      score: 0.08,
+    },
+    {
+      title: `Short-term profit taking trims upside momentum in ${info.display} during session open`,
+      source: "Simulated Wire",
+      sentiment: "bearish",
+      score: -0.32,
+    },
+  ];
+  const articles: NewsArticle[] = templates.map((t, i) => ({
+    id: `demo-news-${info.symbol}-${i}`,
+    title: t.title,
+    source: t.source,
+    url: "#",
+    publishedAt: now - (i + 1) * 28 * 60 * 1000,
+    sentiment: t.sentiment,
+    score: t.score,
+    summary: "Demo placeholder headline shown while free RSS/News APIs are unreachable from this sandbox.",
+  }));
+  const avg = articles.reduce((s, a) => s + a.score, 0) / articles.length;
+  return {
+    symbol: info.symbol,
+    articles,
+    sentimentScore: roundTo(avg, 3),
+    sentimentLabel: avg > 0.12 ? "Bullish" : avg < -0.12 ? "Bearish" : "Neutral",
+    sourcesUsed: ["Simulated Demo"],
+    isLive: false,
+    updatedAt: now,
   };
 }

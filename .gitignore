@@ -1,7 +1,11 @@
-# Dependencies
+# Optional
 node_modules/
 .pnp
 .pnp.js
+
+# Compiled local C++ binary (rebuilt locally; Vercel uses TS mirror fallback)
+cpp/apex_strategies
+cpp/*.o
 
 # Next.js
 .next/

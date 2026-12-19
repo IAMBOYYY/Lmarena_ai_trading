@@ -3,6 +3,7 @@ export type AssetClass = "crypto" | "stock" | "forex";
 export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
 
 export type MarketProviderId =
+  | "combined"
   | "auto"
   | "binance"
   | "coingecko"
@@ -26,7 +27,7 @@ export interface SymbolInfo {
   name: string;
   assetClass: AssetClass;
   basePrice: number;
-  volatility: number; // daily volatility fraction for realistic demo fallback
+  volatility: number;
   decimals: number;
   binanceSymbol?: string;
   coingeckoId?: string;
@@ -79,6 +80,143 @@ export interface OrderBook {
   updatedAt: number;
 }
 
+export interface FootprintLevel {
+  price: number;
+  buyVol: number;
+  sellVol: number;
+  delta: number;
+}
+
+export interface WhalePrint {
+  id: string;
+  time: number;
+  price: number;
+  size: number;
+  usdValue: number;
+  side: "buy" | "sell";
+}
+
+export interface OrderFlowData {
+  symbol: string;
+  buyVolume: number;
+  sellVolume: number;
+  buyVolumeRatio: number; // 0..1
+  netDelta: number;
+  imbalance: number; // -1..+1
+  cvdSlope: number; // -1..+1
+  cvdSeries: number[];
+  footprint: FootprintLevel[];
+  whalePrints: WhalePrint[];
+  source: string;
+  isLive: boolean;
+  updatedAt: number;
+}
+
+export interface NewsArticle {
+  id: string;
+  title: string;
+  source: string;
+  url: string;
+  publishedAt: number;
+  sentiment: "bullish" | "bearish" | "neutral";
+  score: number; // -1..+1
+  summary?: string;
+}
+
+export interface NewsResponse {
+  symbol: string;
+  articles: NewsArticle[];
+  sentimentScore: number; // -1..+1
+  sentimentLabel: "Bullish" | "Bearish" | "Neutral";
+  sourcesUsed: string[];
+  isLive: boolean;
+  updatedAt: number;
+}
+
+export interface ProviderSourceSummary {
+  id: string;
+  name: string;
+  isLive: boolean;
+  lastClose: number;
+  changePct: number;
+  barCount: number;
+  score: number;
+}
+
+export interface CandlesResponse {
+  symbol: string;
+  timeframe: Timeframe;
+  candles: Candle[];
+  source: string;
+  isLive: boolean;
+  notice?: string;
+  updatedAt: number;
+  sources?: ProviderSourceSummary[];
+  consensusSpreadPct?: number;
+}
+
+export type DrawingToolType =
+  | "cursor"
+  | "hline"
+  | "trendline"
+  | "ray"
+  | "rect"
+  | "fib";
+
+export interface ChartDrawingPoint {
+  time: number;
+  price: number;
+}
+
+export interface ChartDrawing {
+  id: string;
+  symbol: string;
+  type: Exclude<DrawingToolType, "cursor">;
+  points: ChartDrawingPoint[];
+  color: string;
+  label?: string;
+}
+
+export interface StrategyTrade {
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  direction: "LONG" | "SHORT";
+  pnlPct: number;
+  pnlUsd: number;
+  reason: string;
+}
+
+export interface StrategyMetrics {
+  id: string;
+  name: string;
+  category: string;
+  inputs: string;
+  currentSignal: "BUY" | "SELL" | "HOLD";
+  confidence: number;
+  totalReturnPct: number;
+  netPnlUsd: number;
+  winRatePct: number;
+  profitFactor: number;
+  sharpeRatio: number;
+  maxDrawdownPct: number;
+  totalTrades: number;
+  equityCurve: number[];
+  trades: StrategyTrade[];
+}
+
+export interface StrategiesResponse {
+  symbol: string;
+  timeframe: Timeframe;
+  engine: "cpp20-native" | "ts-cpp-mirror";
+  strategies: StrategyMetrics[];
+  newsSentiment: number;
+  buyVolumeRatio: number;
+  imbalance: number;
+  updatedAt: number;
+}
+
 export interface ApiKeysConfig {
   alphaVantageApiKey: string;
   finnhubApiKey: string;
@@ -91,6 +229,16 @@ export interface ApiKeysConfig {
   groqApiKey: string;
   openrouterApiKey: string;
   openaiApiKey: string;
+  newsApiKey: string;
+  gnewsApiKey: string;
+  cryptocompareApiKey: string;
+}
+
+export interface SelectedModelsConfig {
+  gemini: string;
+  groq: string;
+  openrouter: string;
+  openai: string;
 }
 
 export interface EnvStatus {
@@ -103,17 +251,48 @@ export interface EnvStatus {
   groq: boolean;
   openrouter: boolean;
   openai: boolean;
+  newsApi: boolean;
+  gnews: boolean;
+  cryptocompare: boolean;
   runtime: string;
 }
 
 export interface AppSettings {
   apiKeys: ApiKeysConfig;
+  selectedModels: SelectedModelsConfig;
   preferredMarketProvider: MarketProviderId;
   preferredAiProvider: AiProviderId;
   preferredBroker: BrokerProviderId;
-  defaultRefreshMs: number; // 0 = off
+  defaultRefreshMs: number;
   defaultOrderUsd: number;
-  feeRateBps: number; // basis points (e.g., 10 = 0.10%)
+  feeRateBps: number;
+}
+
+export interface AiChatTurnResponse {
+  provider: AiProviderId;
+  providerLabel: string;
+  model: string;
+  reply: string;
+  verdict: "BUY" | "SELL" | "HOLD";
+  usedLlm: boolean;
+  error?: string;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  mode?: "single" | "parallel" | "debate";
+  symbol?: string;
+  timeframe?: Timeframe;
+  text?: string;
+  responses?: AiChatTurnResponse[];
+  debateRound2?: AiChatTurnResponse[];
+  consensus?: {
+    verdict: "BUY" | "SELL" | "HOLD";
+    confidence: number;
+    summary: string;
+  };
+  timestamp: number;
 }
 
 export type OrderSide = "buy" | "sell";
@@ -181,8 +360,8 @@ export interface PaperAccount {
 
 export interface TechnicalSignal {
   signal: "STRONG BUY" | "BUY" | "HOLD" | "SELL" | "STRONG SELL";
-  score: number; // -100 to +100
-  confidence: number; // 0 to 100
+  score: number;
+  confidence: number;
   trend: "Bullish" | "Bearish" | "Sideways";
   rsi14: number | null;
   ema9: number | null;
@@ -197,20 +376,10 @@ export interface TechnicalSignal {
     upper: number;
     middle: number;
     lower: number;
-    position: number; // 0..1
+    position: number;
   } | null;
   atr14: number | null;
   support: number;
   resistance: number;
   reasons: { label: string; impact: "bullish" | "bearish" | "neutral"; detail: string }[];
-}
-
-export interface CandlesResponse {
-  symbol: string;
-  timeframe: Timeframe;
-  candles: Candle[];
-  source: string;
-  isLive: boolean;
-  notice?: string;
-  updatedAt: number;
 }

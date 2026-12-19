@@ -16,6 +16,9 @@ const testSchema = z.object({
     "groq",
     "openrouter",
     "openai",
+    "newsapi",
+    "gnews",
+    "cryptocompare",
   ]),
   key: z.string().optional(),
   secret: z.string().optional(),
@@ -198,6 +201,34 @@ export async function POST(req: Request) {
         ok: true,
         latencyMs: Date.now() - start,
         message: "OpenAI API key verified!",
+      });
+    }
+
+    if (provider === "newsapi") {
+      const k = overrideKey?.trim() || serverKeys.newsApiKey;
+      if (!k) return NextResponse.json({ ok: false, message: "Please enter a NewsAPI key first." });
+      const res = await safeFetch(`https://newsapi.org/v2/top-headlines?category=business&pageSize=1&apiKey=${encodeURIComponent(k)}`);
+      if (!res.ok) return NextResponse.json({ ok: false, message: `NewsAPI HTTP ${res.status} — check key.` });
+      return NextResponse.json({ ok: true, latencyMs: Date.now() - start, message: "NewsAPI key verified!" });
+    }
+
+    if (provider === "gnews") {
+      const k = overrideKey?.trim() || serverKeys.gnewsApiKey;
+      if (!k) return NextResponse.json({ ok: false, message: "Please enter a GNews API key first." });
+      const res = await safeFetch(`https://gnews.io/api/v4/top-headlines?category=business&max=1&apikey=${encodeURIComponent(k)}`);
+      if (!res.ok) return NextResponse.json({ ok: false, message: `GNews HTTP ${res.status} — check key.` });
+      return NextResponse.json({ ok: true, latencyMs: Date.now() - start, message: "GNews API key verified!" });
+    }
+
+    if (provider === "cryptocompare") {
+      const k = overrideKey?.trim() || serverKeys.cryptocompareApiKey;
+      const headers: Record<string, string> = k ? { authorization: `Apikey ${k}` } : {};
+      const res = await safeFetch("https://min-api.cryptocompare.com/data/v2/news/?lang=EN", { headers });
+      if (!res.ok) return NextResponse.json({ ok: false, message: `CryptoCompare HTTP ${res.status}` });
+      return NextResponse.json({
+        ok: true,
+        latencyMs: Date.now() - start,
+        message: k ? "CryptoCompare API key verified!" : "CryptoCompare public news endpoint reachable!",
       });
     }
 
