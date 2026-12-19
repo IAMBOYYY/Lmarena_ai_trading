@@ -1,4 +1,4 @@
-# ApexTrade AI — Trading Dashboard & Bot Workspace
+# ApexTrade AI — Trading Dashboard & Bot Workspace.
 
 A Vercel-ready **Next.js (App Router)** trading dashboard featuring interactive candlestick charts, free API key management directly in the web UI (with seamless migration to Vercel Environment Variables), live technical AI signals, and a built-in **$100,000 Paper Trading Engine**.
 
