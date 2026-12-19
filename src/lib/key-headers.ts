@@ -12,6 +12,9 @@ export const KEY_HEADERS = {
   groq: "x-apex-groq-key",
   openrouter: "x-apex-openrouter-key",
   openai: "x-apex-openai-key",
+  newsApi: "x-apex-news-api-key",
+  gnews: "x-apex-gnews-key",
+  cryptocompare: "x-apex-cryptocompare-key",
 } as const;
 
 export function buildKeyHeaders(keys: Partial<ApiKeysConfig>): Record<string, string> {
@@ -27,6 +30,9 @@ export function buildKeyHeaders(keys: Partial<ApiKeysConfig>): Record<string, st
   if (keys.groqApiKey?.trim()) headers[KEY_HEADERS.groq] = keys.groqApiKey.trim();
   if (keys.openrouterApiKey?.trim()) headers[KEY_HEADERS.openrouter] = keys.openrouterApiKey.trim();
   if (keys.openaiApiKey?.trim()) headers[KEY_HEADERS.openai] = keys.openaiApiKey.trim();
+  if (keys.newsApiKey?.trim()) headers[KEY_HEADERS.newsApi] = keys.newsApiKey.trim();
+  if (keys.gnewsApiKey?.trim()) headers[KEY_HEADERS.gnews] = keys.gnewsApiKey.trim();
+  if (keys.cryptocompareApiKey?.trim()) headers[KEY_HEADERS.cryptocompare] = keys.cryptocompareApiKey.trim();
   return headers;
 }
 
@@ -47,5 +53,8 @@ export function resolveServerKeys(req: Request): ApiKeysConfig {
     groqApiKey: h.get(KEY_HEADERS.groq)?.trim() || process.env.GROQ_API_KEY?.trim() || "",
     openrouterApiKey: h.get(KEY_HEADERS.openrouter)?.trim() || process.env.OPENROUTER_API_KEY?.trim() || "",
     openaiApiKey: h.get(KEY_HEADERS.openai)?.trim() || process.env.OPENAI_API_KEY?.trim() || "",
+    newsApiKey: h.get(KEY_HEADERS.newsApi)?.trim() || process.env.NEWS_API_KEY?.trim() || "",
+    gnewsApiKey: h.get(KEY_HEADERS.gnews)?.trim() || process.env.GNEWS_API_KEY?.trim() || "",
+    cryptocompareApiKey: h.get(KEY_HEADERS.cryptocompare)?.trim() || process.env.CRYPTOCOMPARE_API_KEY?.trim() || "",
   };
 }

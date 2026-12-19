@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDownRight, ArrowUpRight, KeyRound } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Code2, MessageSquareText } from "lucide-react";
 import { useApp } from "@/lib/store";
 import { getSymbolInfo } from "@/lib/symbols";
 import type { CandlesResponse, Timeframe } from "@/lib/types";
@@ -13,10 +13,11 @@ import { WatchlistPanel } from "@/components/WatchlistPanel";
 import { TradingChart } from "@/components/TradingChart";
 import { TradeTicket } from "@/components/TradeTicket";
 import { AiSignalPanel } from "@/components/AiSignalPanel";
-import { OrderBookPanel } from "@/components/OrderBookPanel";
+import { OrderFlowPanel } from "@/components/OrderFlowPanel";
+import { NewsPanel } from "@/components/NewsPanel";
 import { BottomActivityPanel } from "@/components/BottomActivityPanel";
 
-type SideTab = "trade" | "signal" | "book";
+type SideTab = "trade" | "flow" | "signal" | "news";
 
 export default function DashboardPage() {
   const { activeSymbol, setActiveSymbol, quotes, settings, keyHeaders } = useApp();
@@ -42,7 +43,7 @@ export default function DashboardPage() {
       const data = (await res.json()) as CandlesResponse;
       setCandleData(data);
     } catch {
-      // silent fallback
+      // silent retry on next poll
     } finally {
       setLoading(false);
     }
@@ -68,23 +69,24 @@ export default function DashboardPage() {
     : 0;
   const positive = displayChangePct >= 0;
 
-  const high24h = liveQuote?.high24h ?? (candles.length ? Math.max(...candles.slice(-24).map((c) => c.high)) : currentPrice);
-  const low24h = liveQuote?.low24h ?? (candles.length ? Math.min(...candles.slice(-24).map((c) => c.low)) : currentPrice);
+  const high24h =
+    liveQuote?.high24h ?? (candles.length ? Math.max(...candles.slice(-24).map((c) => c.high)) : currentPrice);
+  const low24h =
+    liveQuote?.low24h ?? (candles.length ? Math.min(...candles.slice(-24).map((c) => c.low)) : currentPrice);
   const vol24h = liveQuote?.volume24h ?? candles.slice(-24).reduce((s, c) => s + c.volume, 0);
 
   return (
-    <div className="p-3 sm:p-4 space-y-3 max-w-[1800px] mx-auto">
-      {/* Top Active Symbol Ticker Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1d2533] bg-[#0b0f16] px-4 py-3">
+    <div className="p-4 sm:p-5 space-y-4 max-w-[1840px] mx-auto">
+      {/* Crisp, Uncluttered Active Market Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#1a2230] bg-[#0b0f16] px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-4 min-w-0">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#141c2b] border border-[#243044] text-xs font-bold font-mono text-sky-300">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#121a28] border border-[#222e42] text-xs font-bold font-mono text-sky-300">
               {symbolInfo.symbol.slice(0, 3)}
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-bold text-white leading-tight">{symbolInfo.display}</h1>
-                <Badge tone="neutral">{symbolInfo.assetClass}</Badge>
                 <Badge tone={candleData?.isLive ? "bull" : "amber"} dot>
                   {candleData?.isLive ? candleData.source : "DEMO"}
                 </Badge>
@@ -93,7 +95,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="h-8 w-px bg-[#1d2533] hidden sm:block" />
+          <div className="h-8 w-px bg-[#1a2230] hidden sm:block" />
 
           <div className="font-mono tabular-nums">
             <div className="text-xl font-bold text-white leading-tight">
@@ -105,50 +107,54 @@ export default function DashboardPage() {
                 positive ? "text-emerald-400" : "text-rose-400"
               )}
             >
-              {positive ? (
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              ) : (
-                <ArrowDownRight className="h-3.5 w-3.5" />
-              )}
+              {positive ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
               {formatSignedPercent(displayChangePct)}
             </div>
           </div>
         </div>
 
-        {/* 24h Stats */}
-        <div className="flex flex-wrap items-center gap-5 text-xs font-mono tabular-nums">
-          <div>
-            <div className="text-[10px] font-sans uppercase tracking-wider text-[#64748b]">24h High</div>
+        {/* Clean Stats + Quick Links */}
+        <div className="flex flex-wrap items-center gap-6 text-xs font-mono tabular-nums">
+          <div className="hidden md:block">
+            <div className="text-[10px] font-sans uppercase tracking-wider text-[#6e7d94]">24h High</div>
             <div className="text-slate-200 font-medium">${formatPrice(high24h, symbolInfo.decimals)}</div>
           </div>
-          <div>
-            <div className="text-[10px] font-sans uppercase tracking-wider text-[#64748b]">24h Low</div>
+          <div className="hidden md:block">
+            <div className="text-[10px] font-sans uppercase tracking-wider text-[#6e7d94]">24h Low</div>
             <div className="text-slate-200 font-medium">${formatPrice(low24h, symbolInfo.decimals)}</div>
           </div>
-          <div className="hidden sm:block">
-            <div className="text-[10px] font-sans uppercase tracking-wider text-[#64748b]">24h Volume</div>
+          <div className="hidden lg:block">
+            <div className="text-[10px] font-sans uppercase tracking-wider text-[#6e7d94]">Volume</div>
             <div className="text-slate-200 font-medium">{formatVolume(vol24h)}</div>
           </div>
-          <Link
-            href="/settings"
-            className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-sans font-semibold text-sky-300 hover:bg-sky-500/20 transition-colors"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            Configure Free API Keys
-          </Link>
+          <div className="flex items-center gap-2 font-sans">
+            <Link
+              href="/bot"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/12 px-3 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20 transition-colors"
+            >
+              <MessageSquareText className="h-3.5 w-3.5" />
+              Ask AI Desk
+            </Link>
+            <Link
+              href="/strategies"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[#222e42] bg-[#111826] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-emerald-500/40 hover:text-emerald-300 transition-colors"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              15 C++ Strats
+            </Link>
+          </div>
         </div>
       </div>
 
-      {/* Main 3-Column Trading Terminal Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-        {/* Left Watchlist */}
+      {/* Main Clean 3-Column Terminal */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-3 xl:col-span-2 order-2 lg:order-1">
           <WatchlistPanel activeSymbol={symbolInfo.symbol} onSelectSymbol={setActiveSymbol} />
         </div>
 
-        {/* Center Chart */}
         <div className="lg:col-span-9 xl:col-span-7 order-1 lg:order-2 min-w-0">
           <TradingChart
+            symbolKey={symbolInfo.symbol}
             symbol={symbolInfo.display}
             decimals={symbolInfo.decimals}
             candles={candles}
@@ -158,26 +164,28 @@ export default function DashboardPage() {
             loading={loading}
             isLive={Boolean(candleData?.isLive)}
             source={candleData?.source ?? "Loading"}
+            sources={candleData?.sources}
+            consensusSpreadPct={candleData?.consensusSpreadPct}
             notice={candleData?.notice}
           />
         </div>
 
-        {/* Right Trade / AI Signal / Order Book Panel */}
         <div className="lg:col-span-12 xl:col-span-3 order-3">
-          <div className="rounded-xl border border-[#1d2533] bg-[#0b0f16] overflow-hidden">
-            <div className="grid grid-cols-3 border-b border-[#1d2533] bg-[#0d121b]">
+          <div className="rounded-xl border border-[#1a2230] bg-[#0b0f16] overflow-hidden">
+            <div className="grid grid-cols-4 border-b border-[#1a2230] bg-[#0d121b]">
               {(
                 [
                   { id: "trade", label: "Trade" },
+                  { id: "flow", label: "Order Flow" },
                   { id: "signal", label: "AI Signal" },
-                  { id: "book", label: "Order Book" },
+                  { id: "news", label: "News" },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   onClick={() => setSideTab(t.id)}
                   className={cn(
-                    "py-2.5 text-xs font-semibold border-b-2 transition-colors",
+                    "py-2.5 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap px-1",
                     sideTab === t.id
                       ? "border-sky-400 text-white bg-[#101723]"
                       : "border-transparent text-[#78869e] hover:text-slate-200"
@@ -188,8 +196,13 @@ export default function DashboardPage() {
               ))}
             </div>
 
-            {sideTab === "trade" && (
-              <TradeTicket symbolInfo={symbolInfo} currentPrice={currentPrice} />
+            {sideTab === "trade" && <TradeTicket symbolInfo={symbolInfo} currentPrice={currentPrice} />}
+            {sideTab === "flow" && (
+              <OrderFlowPanel
+                symbol={symbolInfo.symbol}
+                decimals={symbolInfo.decimals}
+                currentPrice={currentPrice}
+              />
             )}
             {sideTab === "signal" && (
               <AiSignalPanel
@@ -199,18 +212,12 @@ export default function DashboardPage() {
                 candles={candles}
               />
             )}
-            {sideTab === "book" && (
-              <OrderBookPanel
-                symbol={symbolInfo.symbol}
-                decimals={symbolInfo.decimals}
-                currentPrice={currentPrice}
-              />
-            )}
+            {sideTab === "news" && <NewsPanel symbol={symbolInfo.symbol} />}
           </div>
         </div>
       </div>
 
-      {/* Bottom Positions / Open Orders / Trade History / AI Activity */}
+      {/* Bottom Dock */}
       <BottomActivityPanel onSelectSymbol={setActiveSymbol} />
     </div>
   );

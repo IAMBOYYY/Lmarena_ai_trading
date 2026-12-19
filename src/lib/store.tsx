@@ -3,14 +3,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AiActivityLog,
+  AiChatMessage,
+  AiProviderId,
   ApiKeysConfig,
   AppSettings,
   AssetClass,
+  ChartDrawing,
   EnvStatus,
   OrderSide,
   OrderType,
   PaperAccount,
   Quote,
+  SelectedModelsConfig,
 } from "./types";
 import { SYMBOLS } from "./symbols";
 import { buildKeyHeaders } from "./key-headers";
@@ -21,8 +25,10 @@ import {
   executePaperOrder,
 } from "./paper-trading";
 
-const SETTINGS_STORAGE_KEY = "apex_trading_settings_v1";
+const SETTINGS_STORAGE_KEY = "apex_trading_settings_v2";
 const PAPER_STORAGE_KEY = "apex_trading_paper_v1";
+const DRAWINGS_STORAGE_KEY = "apex_trading_drawings_v1";
+const CHAT_STORAGE_KEY = "apex_trading_chat_v1";
 
 export const DEFAULT_API_KEYS: ApiKeysConfig = {
   alphaVantageApiKey: "",
@@ -36,11 +42,22 @@ export const DEFAULT_API_KEYS: ApiKeysConfig = {
   groqApiKey: "",
   openrouterApiKey: "",
   openaiApiKey: "",
+  newsApiKey: "",
+  gnewsApiKey: "",
+  cryptocompareApiKey: "",
+};
+
+export const DEFAULT_SELECTED_MODELS: SelectedModelsConfig = {
+  gemini: "gemini-2.0-flash",
+  groq: "llama-3.3-70b-versatile",
+  openrouter: "meta-llama/llama-3.3-70b-instruct:free",
+  openai: "gpt-4o-mini",
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   apiKeys: DEFAULT_API_KEYS,
-  preferredMarketProvider: "auto",
+  selectedModels: DEFAULT_SELECTED_MODELS,
+  preferredMarketProvider: "combined",
   preferredAiProvider: "builtin",
   preferredBroker: "paper",
   defaultRefreshMs: 10000,
@@ -59,11 +76,20 @@ interface AppContextValue {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   updateApiKey: (field: keyof ApiKeysConfig, value: string) => void;
+  updateSelectedModel: (provider: keyof SelectedModelsConfig, model: string) => void;
   clearApiKeys: () => void;
+  configuredAiProviders: AiProviderId[];
   envStatus: EnvStatus | null;
   refreshEnvStatus: () => Promise<void>;
   keyHeaders: Record<string, string>;
   configuredKeyCount: number;
+  drawingsBySymbol: Record<string, ChartDrawing[]>;
+  addDrawing: (symbol: string, drawing: ChartDrawing) => void;
+  undoDrawing: (symbol: string) => void;
+  clearDrawings: (symbol: string) => void;
+  chatMessages: AiChatMessage[];
+  appendChatMessage: (msg: AiChatMessage) => void;
+  clearChatMessages: () => void;
   quotes: Quote[];
   quotesLiveCount: number;
   pricesMap: Record<string, number>;
@@ -108,6 +134,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [quotesLiveCount, setQuotesLiveCount] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [activeSymbol, setActiveSymbol] = useState("BTCUSDT");
+  const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawing[]>>({});
+  const [chatMessages, setChatMessages] = useState<AiChatMessage[]>([]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -124,17 +152,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Load persisted settings & paper account on client mount
   useEffect(() => {
     try {
-      const rawSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      const rawSettings = localStorage.getItem(SETTINGS_STORAGE_KEY) || localStorage.getItem("apex_trading_settings_v1");
       if (rawSettings) {
         const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
         setSettings({
           ...DEFAULT_SETTINGS,
           ...parsed,
           apiKeys: { ...DEFAULT_API_KEYS, ...(parsed.apiKeys ?? {}) },
+          selectedModels: { ...DEFAULT_SELECTED_MODELS, ...(parsed.selectedModels ?? {}) },
         });
       }
     } catch {
       // ignore corrupted storage
+    }
+
+    try {
+      const rawDrawings = localStorage.getItem(DRAWINGS_STORAGE_KEY);
+      if (rawDrawings) setDrawingsBySymbol(JSON.parse(rawDrawings) as Record<string, ChartDrawing[]>);
+    } catch {
+      // ignore
+    }
+
+    try {
+      const rawChat = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (rawChat) {
+        const parsed = JSON.parse(rawChat) as AiChatMessage[];
+        if (Array.isArray(parsed)) setChatMessages(parsed.slice(-40));
+      }
+    } catch {
+      // ignore
     }
 
     try {
@@ -171,6 +217,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // ignore quota errors
     }
   }, [paper, hydrated]);
+
+  // Persist chart drawings
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(DRAWINGS_STORAGE_KEY, JSON.stringify(drawingsBySymbol));
+    } catch {
+      // ignore
+    }
+  }, [drawingsBySymbol, hydrated]);
+
+  // Persist AI chat messages
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages.slice(-40)));
+    } catch {
+      // ignore
+    }
+  }, [chatMessages, hydrated]);
 
   const keyHeaders = useMemo(() => buildKeyHeaders(settings.apiKeys), [settings.apiKeys]);
 
@@ -310,6 +376,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const updateSelectedModel = useCallback((provider: keyof SelectedModelsConfig, model: string) => {
+    setSettings((prev) => ({
+      ...prev,
+      selectedModels: { ...prev.selectedModels, [provider]: model },
+    }));
+  }, []);
+
+  const addDrawing = useCallback((symbol: string, drawing: ChartDrawing) => {
+    setDrawingsBySymbol((prev) => ({
+      ...prev,
+      [symbol]: [...(prev[symbol] ?? []), drawing],
+    }));
+  }, []);
+
+  const undoDrawing = useCallback((symbol: string) => {
+    setDrawingsBySymbol((prev) => {
+      const list = prev[symbol] ?? [];
+      if (list.length === 0) return prev;
+      return { ...prev, [symbol]: list.slice(0, -1) };
+    });
+  }, []);
+
+  const clearDrawings = useCallback((symbol: string) => {
+    setDrawingsBySymbol((prev) => ({ ...prev, [symbol]: [] }));
+  }, []);
+
+  const appendChatMessage = useCallback((msg: AiChatMessage) => {
+    setChatMessages((prev) => [...prev, msg].slice(-40));
+  }, []);
+
+  const clearChatMessages = useCallback(() => {
+    setChatMessages([]);
+  }, []);
+
+  const configuredAiProviders = useMemo<AiProviderId[]>(() => {
+    const active: AiProviderId[] = [];
+    if (settings.apiKeys.geminiApiKey.trim() || envStatus?.gemini) active.push("gemini");
+    if (settings.apiKeys.groqApiKey.trim() || envStatus?.groq) active.push("groq");
+    if (settings.apiKeys.openrouterApiKey.trim() || envStatus?.openrouter) active.push("openrouter");
+    if (settings.apiKeys.openaiApiKey.trim() || envStatus?.openai) active.push("openai");
+    return active;
+  }, [settings.apiKeys, envStatus]);
+
   const clearApiKeys = useCallback(() => {
     setSettings((prev) => ({ ...prev, apiKeys: { ...DEFAULT_API_KEYS } }));
     pushToast("All browser-stored API keys cleared.", "info");
@@ -330,6 +439,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           envStatus.groq,
           envStatus.openrouter,
           envStatus.openai,
+          envStatus.newsApi,
+          envStatus.gnews,
+          envStatus.cryptocompare,
         ].filter(Boolean).length
       : 0;
     return Math.max(browserKeys, envKeys);
@@ -417,11 +529,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     settings,
     updateSettings,
     updateApiKey,
+    updateSelectedModel,
     clearApiKeys,
+    configuredAiProviders,
     envStatus,
     refreshEnvStatus,
     keyHeaders,
     configuredKeyCount,
+    drawingsBySymbol,
+    addDrawing,
+    undoDrawing,
+    clearDrawings,
+    chatMessages,
+    appendChatMessage,
+    clearChatMessages,
     quotes,
     quotesLiveCount,
     pricesMap,

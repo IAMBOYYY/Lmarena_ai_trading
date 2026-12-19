@@ -4,6 +4,7 @@ import type {
   CandlesResponse,
   MarketProviderId,
   OrderBook,
+  ProviderSourceSummary,
   Quote,
   SymbolInfo,
   Timeframe,
@@ -381,18 +382,21 @@ export async function resolveCandles(
       isLive: false,
       notice: "Demo mode selected in Settings.",
       updatedAt: Date.now(),
+      sources: [],
+      consensusSpreadPct: 0,
     };
   }
 
-  const attempts: { name: string; run: () => Promise<Candle[]> }[] = [];
+  const attempts: { id: string; name: string; run: () => Promise<Candle[]> }[] = [];
   const addBinance = () => {
     if (info.binanceSymbol) {
-      attempts.push({ name: "Binance Public", run: () => fetchBinanceCandles(info, timeframe) });
+      attempts.push({ id: "binance", name: "Binance Public", run: () => fetchBinanceCandles(info, timeframe) });
     }
   };
   const addCoinGecko = () => {
     if (info.coingeckoId) {
       attempts.push({
+        id: "coingecko",
         name: "CoinGecko",
         run: () => fetchCoinGeckoCandles(info, timeframe, keys.coingeckoApiKey || undefined),
       });
@@ -401,6 +405,7 @@ export async function resolveCandles(
   const addTwelveData = () => {
     if (keys.twelveDataApiKey) {
       attempts.push({
+        id: "twelvedata",
         name: "Twelve Data",
         run: () => fetchTwelveDataCandles(info, timeframe, keys.twelveDataApiKey),
       });
@@ -409,6 +414,7 @@ export async function resolveCandles(
   const addAlphaVantage = () => {
     if (keys.alphaVantageApiKey) {
       attempts.push({
+        id: "alphavantage",
         name: "Alpha Vantage",
         run: () => fetchAlphaVantageCandles(info, timeframe, keys.alphaVantageApiKey),
       });
@@ -417,6 +423,7 @@ export async function resolveCandles(
   const addFinnhub = () => {
     if (keys.finnhubApiKey) {
       attempts.push({
+        id: "finnhub",
         name: "Finnhub",
         run: () => fetchFinnhubCandles(info, timeframe, keys.finnhubApiKey),
       });
@@ -433,62 +440,165 @@ export async function resolveCandles(
     addAlphaVantage();
   } else if (preferred === "finnhub") {
     addFinnhub();
-  }
-
-  // Fill sensible auto-fallbacks
-  if (info.assetClass === "crypto") {
-    addBinance();
-    addTwelveData();
-    addCoinGecko();
-    addAlphaVantage();
   } else {
-    addTwelveData();
-    addAlphaVantage();
-    addFinnhub();
+    // "combined" or "auto" — gather all eligible providers in parallel!
+    if (info.assetClass === "crypto") {
+      addBinance();
+      addTwelveData();
+      addCoinGecko();
+      addAlphaVantage();
+    } else {
+      addTwelveData();
+      addAlphaVantage();
+      addFinnhub();
+    }
   }
 
-  // Deduplicate by provider name preserving priority order
+  // Deduplicate by id preserving order
   const seen = new Set<string>();
   const uniqueAttempts = attempts.filter((a) => {
-    if (seen.has(a.name)) return false;
-    seen.add(a.name);
+    if (seen.has(a.id)) return false;
+    seen.add(a.id);
     return true;
   });
 
-  const errors: string[] = [];
-  for (const attempt of uniqueAttempts) {
-    try {
-      const candles = await attempt.run();
-      if (candles.length >= 2) {
+  const isMulti = preferred === "combined" || preferred === "auto";
+
+  if (isMulti && uniqueAttempts.length > 0) {
+    const settled = await Promise.allSettled(
+      uniqueAttempts.map(async (a) => ({
+        id: a.id,
+        name: a.name,
+        candles: await a.run(),
+      }))
+    );
+
+    const successes = settled
+      .filter(
+        (r): r is PromiseFulfilledResult<{ id: string; name: string; candles: Candle[] }> =>
+          r.status === "fulfilled" && r.value.candles.length >= 2
+      )
+      .map((r) => r.value);
+
+    if (successes.length > 0) {
+      // Score each feed by bar count, volume presence, and freshness
+      const scored = successes.map((s) => {
+        const last = s.candles.at(-1)!;
+        const first = s.candles[0];
+        const hasVol = s.candles.some((c) => c.volume > 0) ? 20 : 0;
+        const score = Math.min(100, Math.round(Math.min(60, s.candles.length * 0.4) + hasVol + 20));
         return {
-          symbol: info.symbol,
-          timeframe,
-          candles,
-          source: attempt.name,
-          isLive: true,
-          updatedAt: Date.now(),
+          ...s,
+          summary: {
+            id: s.id,
+            name: s.name,
+            isLive: true,
+            lastClose: last.close,
+            changePct: first.open > 0 ? Number((((last.close - first.open) / first.open) * 100).toFixed(2)) : 0,
+            barCount: s.candles.length,
+            score,
+          } satisfies ProviderSourceSummary,
         };
+      });
+      scored.sort((a, b) => b.summary.score - a.summary.score);
+
+      const best = scored[0];
+      let blendedCandles = best.candles;
+      let consensusSpreadPct = 0;
+
+      if (scored.length >= 2) {
+        const closes = scored.map((s) => s.summary.lastClose);
+        const minC = Math.min(...closes);
+        const maxC = Math.max(...closes);
+        consensusSpreadPct = minC > 0 ? Number((((maxC - minC) / minC) * 100).toFixed(3)) : 0;
+
+        // Average last close across live providers for consensus accuracy when timestamps align
+        const avgLastClose = closes.reduce((a, b) => a + b, 0) / closes.length;
+        blendedCandles = best.candles.map((c, idx) =>
+          idx === best.candles.length - 1
+            ? {
+                ...c,
+                close: Number(avgLastClose.toFixed(info.decimals)),
+                high: Math.max(c.high, avgLastClose),
+                low: Math.min(c.low, avgLastClose),
+              }
+            : c
+        );
       }
-    } catch (err) {
-      errors.push(`${attempt.name}: ${err instanceof Error ? err.message : "failed"}`);
+
+      return {
+        symbol: info.symbol,
+        timeframe,
+        candles: blendedCandles,
+        source: scored.length > 1 ? `Combined (${scored.length} feeds)` : best.name,
+        isLive: true,
+        updatedAt: Date.now(),
+        sources: scored.map((s) => s.summary),
+        consensusSpreadPct,
+      };
+    }
+  } else {
+    for (const attempt of uniqueAttempts) {
+      try {
+        const candles = await attempt.run();
+        if (candles.length >= 2) {
+          const last = candles.at(-1)!;
+          const first = candles[0];
+          return {
+            symbol: info.symbol,
+            timeframe,
+            candles,
+            source: attempt.name,
+            isLive: true,
+            updatedAt: Date.now(),
+            sources: [
+              {
+                id: attempt.id,
+                name: attempt.name,
+                isLive: true,
+                lastClose: last.close,
+                changePct: first.open > 0 ? Number((((last.close - first.open) / first.open) * 100).toFixed(2)) : 0,
+                barCount: candles.length,
+                score: 95,
+              },
+            ],
+            consensusSpreadPct: 0,
+          };
+        }
+      } catch {
+        // continue
+      }
     }
   }
 
   const notice =
     uniqueAttempts.length === 0
-      ? info.assetClass === "crypto"
-        ? "No live crypto provider configured — showing simulated candles."
-        : `Add a free Twelve Data, Alpha Vantage, or Finnhub key in Settings for live ${info.assetClass} candles.`
-      : `Live provider unreachable (${errors[0] ?? "network restricted"}) — showing simulated candles.`;
+      ? `Add a free Twelve Data, Alpha Vantage, or Finnhub key in Settings for live ${info.assetClass} candles.`
+      : `Live market feeds unreachable in this environment — showing simulated candles.`;
 
+  const demo = generateDemoCandles(info, timeframe);
+  const last = demo.at(-1)!;
+  const first = demo[0];
   return {
     symbol: info.symbol,
     timeframe,
-    candles: generateDemoCandles(info, timeframe),
+    candles: demo,
     source: "Simulated Demo",
     isLive: false,
     notice,
     updatedAt: Date.now(),
+    sources: [
+      {
+        id: "demo",
+        name: "Simulated Demo",
+        isLive: false,
+        lastClose: last.close,
+        changePct: first.open > 0 ? Number((((last.close - first.open) / first.open) * 100).toFixed(2)) : 0,
+        barCount: demo.length,
+        score: 50,
+      },
+    ],
+    consensusSpreadPct: 0,
   };
 }
 
